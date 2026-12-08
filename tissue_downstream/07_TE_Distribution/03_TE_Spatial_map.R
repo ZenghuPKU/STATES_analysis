@@ -1,26 +1,27 @@
-# 03_TE_Spatial_map
-# Load libraries and set environment
 library(Matrix)
 library(dplyr)
 library(Seurat)
-library(anndata)
-library(reticulate)
 library(ggplot2)
 library(viridis)
 library(circlize)
 rm(list = ls())
-setwd("~/tissue_downstream/06_TE_Distribution/")
-use_condaenv("scanpy_env", required = TRUE)
-py_config()
+project_dir <- Sys.getenv("WNN_PROJECT_DIR", "")
+if (!nzchar(project_dir)) {
+  script_arg <- grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE)
 
-# Load the annotated object (states_celltypes_identification.RData), Read h5ad data
-load("states_celltypes_identification.RData")
-sc_ad <- read_h5ad("mousebrain_harmony.h5ad")
+  project_dir <- dirname(dirname(normalizePath(sub("^--file=", "", script_arg))))
+}
+project_dir <- normalizePath(project_dir)
+input_rds <- file.path(project_dir, "../states_WT_WNN_celltypes_identification.rds")
+output_dir <- file.path(project_dir, "../07_TE_Distribution/results")
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+setwd(output_dir)
 
-# Construct Seurat Objects and Calculate TE
-totalRNA_matrix <- t(sc_ad$layers['totalRNA_raw'])
-rbRNA_matrix <- t(sc_ad$layers['rbRNA'])
-metadata <- sc_ad$obs
+states <- readRDS(input_rds)
+
+totalRNA_matrix <- Seurat::GetAssayData(states, assay = "totalRNA", slot = "counts")
+rbRNA_matrix <- Seurat::GetAssayData(states, assay = "rbRNA", slot = "counts")
+metadata <- states@meta.data
 totalRNA <- CreateSeuratObject(counts = totalRNA_matrix, meta.data = metadata)
 rbRNA <- CreateSeuratObject(counts = rbRNA_matrix, meta.data = metadata)
 common_cells <- intersect(rownames(totalRNA@meta.data), rownames(rbRNA@meta.data))
@@ -36,29 +37,23 @@ rbRNA_total <- colSums(rbRNA_expr)
 translation_efficiency <- rbRNA_total / totalRNA_total
 translation_efficiency[is.na(translation_efficiency) | is.infinite(translation_efficiency)] <- 0
 
-# STATES-C1 Subset, Coordinates & Add TE
 states_sub <- subset(states, subset = `protocol.replicate` == "STATES-C1")
-common_cells_c1 <- intersect(rownames(states_sub@meta.data), rownames(sc_ad$obs))
+common_cells_c1 <- intersect(rownames(states_sub@meta.data), rownames(states@meta.data))
 states_sub <- subset(states_sub, cells = common_cells_c1)
 
-states_sub@meta.data$spatial_x <- as.numeric(as.character(sc_ad$obs[common_cells_c1, "column"]))
-states_sub@meta.data$spatial_y <- as.numeric(as.character(sc_ad$obs[common_cells_c1, "row"]))
+states_sub@meta.data$spatial_x <- as.numeric(as.character(states@meta.data[common_cells_c1, "column"]))
+states_sub@meta.data$spatial_y <- as.numeric(as.character(states@meta.data[common_cells_c1, "row"]))
 states_sub@meta.data$spatial_x <- max(states_sub@meta.data$spatial_x, na.rm = TRUE) - states_sub@meta.data$spatial_x
 states_sub@meta.data$Translation_Efficiency <- translation_efficiency[rownames(states_sub@meta.data)]
 
-# Prepare Plotting Data
 plot_data_te <- states_sub@meta.data[!is.na(states_sub@meta.data$spatial_x) &
                                      !is.na(states_sub@meta.data$spatial_y) &
                                      !is.na(states_sub@meta.data$Translation_Efficiency), ]
 
-# Original TE Spatial Map (viridis)
-# Obtain inferno color palette
 inferno_colors <- viridis::inferno(256)
 
-# Calculate the 10% and 90% quantiles of TE
 te_range <- quantile(plot_data_te$Translation_Efficiency, probs = c(0.1, 0.9), na.rm = TRUE)
 
-# Use inferno color palette with reversed direction (high values dark)
 p1 <- ggplot(plot_data_te, aes(x = spatial_x, y = spatial_y, color = Translation_Efficiency)) +
   geom_point(size = 0.25) +
   scale_color_viridis(
@@ -78,9 +73,4 @@ p1 <- ggplot(plot_data_te, aes(x = spatial_x, y = spatial_y, color = Translation
   )
 p1
 
-# Save result
 ggsave("TE_Spatial_map.pdf", p1, width = 6, height = 5)
-
-
-
-
