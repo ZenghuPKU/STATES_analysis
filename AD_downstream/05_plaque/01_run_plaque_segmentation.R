@@ -75,14 +75,14 @@ if (length(args) >= 9 && args[9] != "") {
 if (length(args) >= 10 && args[10] != "") {
   work_dir <- args[10]
 } else {
-  work_dir <- Sys.getenv("WORK_DIR", unset = "/storage/lingyuan2/STATES_analysis/AD_downstream/05_plaque")
+  work_dir <- Sys.getenv("WORK_DIR", unset = ".")
 }
 
 # Set working directory
 setwd(work_dir)
 
 # Source the segmentation function
-source("plaque_segmentation.R")
+source("01_plaque_segmentation.R")
 
 # Check if file exists (handle both absolute and relative paths)
 if (!file.exists(image_path)) {

@@ -1,9 +1,9 @@
 library(Seurat)
 library(dplyr)
 
-setwd("/storage/lingyuan2/STATES_analysis/AD_downstream/05_plaque")
+setwd(".")
 
-states <- readRDS("../04_celltypes_identification/states_celltypes_identification.rds")
+states <- readRDS("states_celltypes_identification.rds")
 
 head(states@meta.data)
 table(states$states_nn_alg1_label1)

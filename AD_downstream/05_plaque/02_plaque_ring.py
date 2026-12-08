@@ -5,9 +5,9 @@ from tifffile import imread
 from scipy.ndimage import distance_transform_edt, label
 from tqdm import tqdm
 
-adata = sc.read("../01_preprocessing/8mAD_mousebrain.h5ad")
-plaque_mask = imread("8mADabeta/05_binary_filtered.tif")
-plaque_features = pd.read_csv("8mADabeta/plaque_features_filtered.csv")
+adata = sc.read("8mAD_mousebrain.h5ad")
+plaque_mask = imread("05_binary_filtered.tif")
+plaque_features = pd.read_csv("plaque_features_filtered.csv")
 
 label_to_plaque_id = dict(zip(plaque_features['label_id'], plaque_features['plaque_id']))
 
@@ -68,7 +68,7 @@ final_csv['cell_count'] = final_csv['cell_count'].fillna(0).astype(int)
 final_csv['cell_ids'] = final_csv['cell_ids'].fillna("")
 
 final_csv = final_df = final_csv[['plaque_id', 'ring', 'area_um2', 'cell_count', 'cell_ids']]
-final_csv.to_csv("8mADabeta/8mAD_plaque_ring_area_and_cells.csv", index=False)
+final_csv.to_csv("8mAD_plaque_ring_area_and_cells.csv", index=False)
 
 adata.write("8mAD_mousebrain_with_plaque_info.h5ad")
 

@@ -1,40 +1,57 @@
-# 10_MLG_totalRNA_DEG_and_UPgenes_TE_heatmap_GO
 rm(list = ls())
-library(Seurat)
-library(Matrix)
-library(dplyr)
-library(matrixStats)
-library(ComplexHeatmap)
-library(circlize)
-library(grid)
-library(clusterProfiler)
-library(org.Mm.eg.db)
-library(tidyr)
-library(ggplot2)
-library(ggrepel)
-
-setwd("~/AD_downstream/")
-out_dir <- getwd()
-dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+gc()
+options(stringsAsFactors = FALSE)
+set.seed(42)
 
 k_clust  <- 3
-prop_min <- 0.05    
-min_cells_grp <- 5  
-min_genes_deg <- 10 
+prop_min <- 0.05
+min_cells_grp <- 5
 lfc_cut  <- 0.4
 fdr_cut  <- 0.05
 eps      <- 1e-6
 max_logFC     <- 4
 max_negLogFDR <- 50
 
-states <- readRDS("states_with_plaque_info.rds")
+suppressPackageStartupMessages({
+  library(Seurat)
+  library(Matrix)
+  library(dplyr)
+  library(matrixStats)
+  library(ComplexHeatmap)
+  library(circlize)
+  library(grid)
+  library(clusterProfiler)
+  library(org.Mm.eg.db)
+  library(tidyr)
+  library(ggplot2)
+  library(ggrepel)
+})
+
+code_dir <- Sys.getenv("WNN_CODE_DIR", "")
+if (!nzchar(code_dir)) {
+  script_arg <- grep("^--file=", commandArgs(trailingOnly=FALSE), value=TRUE)
+
+  code_dir <- dirname(dirname(normalizePath(sub("^--file=", "", script_arg))))
+}
+source(file.path(code_dir, "00_Runtime.R"))
+
+out_dir <- file.path(code_dir, "../10_MLG_DEG_heatmap_k3", "results")
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+setwd(out_dir)
+input_rds <- public_rds
+states <- readRDS(input_rds)
+states <- subset(states, cells = colnames(states)[states$states_nn_alg1_label3 %in% c("MLG1", "MLG2", "MLG3")])
+writeLines(input_rds, "input_rds.txt")
+write.csv(as.data.frame(table(subtype = states$states_nn_alg1_label3, replicate = states$replicate, type = states$type)),
+          "cell_counts.csv", row.names = FALSE)
+
 meta <- states@meta.data
 
 mlg_cts   <- c("MLG1", "MLG2", "MLG3")
 cells_mlg <- rownames(meta)[meta$states_nn_alg1_label3 %in% mlg_cts]
 
 length(cells_mlg)
-table(meta$states_nn_alg1_label3[cells_mlg])
+table(meta[cells_mlg,"states_nn_alg1_label3"])
 
 totalRNA_counts_all <- GetAssayData(states, assay = "totalRNA", slot = "counts")
 rbRNA_counts_all    <- GetAssayData(states, assay = "rbRNA",    slot = "counts")
@@ -76,7 +93,7 @@ names(cond_vec) <- cells_mlg
 cond_vec[cells_A] <- "A"
 cond_vec[cells_B] <- "B"
 cond_vec <- cond_vec[!is.na(cond_vec)]
-cond_vec <- factor(cond_vec, levels = c("B","A"))  
+cond_vec <- factor(cond_vec, levels = c("B","A"))
 
 cells_use_deg <- names(cond_vec)
 
@@ -94,10 +111,10 @@ for (gn in genes_keep) {
   expr_g <- total_deg[gn, ]
   expr_A <- as.numeric(expr_g[cond_vec == "A"])
   expr_B <- as.numeric(expr_g[cond_vec == "B"])
-  
+
   expr_A <- expr_A[!is.na(expr_A)]
   expr_B <- expr_B[!is.na(expr_B)]
-  
+
   if (length(expr_A) >= min_cells_grp && length(expr_B) >= min_cells_grp) {
     logfc_rna_vec[gn] <- log2(mean(expr_A) + eps) - log2(mean(expr_B) + eps)
     pval_rna_vec[gn]  <- tryCatch(
@@ -128,6 +145,7 @@ deg_rna_df <- data.frame(
 
 out_deg_csv <- file.path(out_dir, "totalRNA_DEG_MLG3_vs_MLG1_2.csv")
 write.csv(deg_rna_df, out_deg_csv, row.names = FALSE)
+message("DEG 写出：", out_deg_csv, "  (genes: ", nrow(deg_rna_df), ")")
 
 if (nrow(deg_rna_df) > 0) {
   df <- deg_rna_df %>%
@@ -135,17 +153,17 @@ if (nrow(deg_rna_df) > 0) {
       logFC_capped   = pmax(pmin(logFC,  max_logFC), -max_logFC),
       negLogFDR_cap  = pmin(negLogFDR, max_negLogFDR)
     )
-  
+
   n_up   <- sum(df$Sig == "Up")
   n_down <- sum(df$Sig == "Down")
-  
+
   top_genes <- df %>%
     filter(Sig != "NS") %>%
     arrange(FDR) %>%
     group_by(Sig) %>%
     slice_head(n = 10) %>%
     ungroup()
-  
+
   p_vol <- ggplot(df, aes(x = logFC_capped, y = negLogFDR_cap)) +
     geom_point(aes(color = Sig), alpha = 0.7, size = 1.2) +
     scale_color_manual(values = c("Up" = "#B2182B",
@@ -177,7 +195,7 @@ if (nrow(deg_rna_df) > 0) {
       y = "-log10(FDR)",
       color = "Significance"
     )
-  
+
   out_vol <- file.path(out_dir, "Volcano_totalRNA_MLG3_vs_MLG1_2.pdf")
   ggsave(out_vol, p_vol, width = 7, height = 6)
   message("Volcano saved: ", out_vol)
@@ -206,7 +224,7 @@ rbRNA_sum_byCT     <- totalRNA_norm_byCT
 for (ct in ct_levels) {
   cells_ct <- cells_mlg[ct_vec == ct]
   if (length(cells_ct) == 0) next
-  
+
   totalRNA_norm_byCT[, ct] <- Matrix::rowMeans(
     totalRNA_norm_mlg[genes_use, cells_ct, drop = FALSE]
   )
@@ -312,44 +330,119 @@ cluster_df <- data.frame(
   gene    = gene_order,
   cluster = as.integer(row_split_ord)
 )
+out_cluster_csv <- file.path(out_dir,
+                             paste0("MLG_UpGenes_gene_clusters_k", k_clust, ".csv"))
+write.csv(cluster_df, out_cluster_csv, row.names = FALSE)
+message("Cluster table saved: ", out_cluster_csv)
+saveRDS(list(rna=totalRNA_norm_byCT,te=TE_byCT,rna_z=totalRNA_z,te_z=TE_z,
+ hc=gene_hclust,cluster=gene_clusters,order=gene_order),"heatmap_data.rds",compress=FALSE)
+write.csv(data.frame(Gene=gene_order,Cluster=gene_clusters[gene_order],
+ setNames(as.data.frame(totalRNA_z_ord), paste0("RNA_", colnames(totalRNA_z_ord))),
+ setNames(as.data.frame(TE_z_ord), paste0("TE_", colnames(TE_z_ord)))),"heatmap_matrix.csv",row.names=FALSE)
+write.csv(totalRNA_norm_byCT,"RNA_means.csv")
+write.csv(TE_byCT,"TE_ratio_of_sums.csv")
 
-totalRNA_z_export <- as.data.frame(totalRNA_z_ord)
-colnames(totalRNA_z_export) <- paste0("totalRNA_Z_", colnames(totalRNA_z_export))
+type_levels <- c("4mWT", "8mWT", "14mWT", "4mAD", "8mAD", "14mAD")
+replicate_levels <- c("replicate0", "replicate1")
 
-TE_z_export <- as.data.frame(TE_z_ord)
-colnames(TE_z_export) <- paste0("TE_Z_", colnames(TE_z_export))
+make_type_matrices <- function(replicate_use) {
+  cells_use <- cells_mlg
+  if (replicate_use != "combined") {
+    cells_use <- cells_use[meta[cells_use, "replicate"] == replicate_use]
+  }
+  rna <- te <- matrix(NA_real_, nrow = length(gene_order), ncol = length(type_levels),
+                      dimnames = list(gene_order, type_levels))
+  cell_counts <- integer(length(type_levels))
+  names(cell_counts) <- type_levels
+  for (tp in type_levels) {
+    cells_tp <- cells_use[meta[cells_use, "type"] == tp]
+    cell_counts[tp] <- length(cells_tp)
+    if (!length(cells_tp)) next
+    rna[, tp] <- Matrix::rowMeans(totalRNA_norm_all[gene_order, cells_tp, drop = FALSE])
+    te[, tp] <- Matrix::rowSums(rbRNA_counts_all[gene_order, cells_tp, drop = FALSE]) /
+      Matrix::rowSums(totalRNA_counts_all[gene_order, cells_tp, drop = FALSE])
+  }
+  list(rna = rna, te = te, cell_counts = cell_counts)
+}
 
-heatmap_matrix_df <- data.frame(
-  Gene    = gene_order,
-  Cluster = as.integer(row_split_ord),
-  totalRNA_z_export,
-  TE_z_export,
-  check.names = FALSE
-)
+make_type_heatmap <- function(rna_z, te_z, title) {
+  Heatmap(rna_z, name = "totalRNA_Z", col = col_fun_total,
+          cluster_rows = FALSE, cluster_columns = FALSE, show_row_names = TRUE,
+          row_names_side = "left", row_names_gp = gpar(fontsize = 6),
+          column_names_rot = 45, border = TRUE,
+          column_title = paste0(title, " totalRNA by type")) +
+    Heatmap(te_z, name = "TE_Z", col = col_fun_te,
+            cluster_rows = FALSE, cluster_columns = FALSE, show_row_names = FALSE,
+            column_names_rot = 45, border = TRUE,
+            column_title = paste0(title, " TE by type"))
+}
 
-out_heatmap_matrix_csv <- file.path(
-  out_dir,
-  paste0("MLG_UpGenes_totalRNA_TE_heatmap_matrix_k", k_clust, ".csv")
-)
-write.csv(heatmap_matrix_df, out_heatmap_matrix_csv, row.names = FALSE)
-message("Heatmap matrix table saved: ", out_heatmap_matrix_csv)
+for (rep_use in c("combined", replicate_levels)) {
+  rep_dir <- if (rep_use == "combined") out_dir else file.path(out_dir, "by_replicate", rep_use)
+  dir.create(rep_dir, recursive = TRUE, showWarnings = FALSE)
+  mat <- make_type_matrices(rep_use)
+  write.csv(data.frame(type = names(mat$cell_counts), n_cells = unname(mat$cell_counts)),
+            file.path(rep_dir, "byType_cell_counts.csv"), row.names = FALSE)
+  for (cl in seq_len(k_clust)) {
+    genes_cl <- gene_order[gene_clusters[gene_order] == cl]
+    if (rep_use == "combined") {
+      write.csv(data.frame(Gene = genes_cl), file.path(out_dir, paste0("Cluster", cl, "_genes_k3.csv")), row.names = FALSE)
+    }
+    valid <- rowSums(!is.finite(mat$rna[genes_cl, , drop = FALSE])) == 0 &
+      rowSums(!is.finite(mat$te[genes_cl, , drop = FALSE])) == 0
+    writeLines(genes_cl[!valid], file.path(rep_dir, paste0("Cluster", cl, "_excluded_byType_nonfinite_genes.txt")))
 
-perform_go_analysis <- function(genes, ont) {
-  enrichGO(
-    gene          = genes,
-    OrgDb         = org.Mm.eg.db,
-    keyType       = "SYMBOL",
-    ont           = ont,
-    pAdjustMethod = "BH",
-    pvalueCutoff  = 0.05
-  )
+    genes_plot <- genes_cl[valid]
+
+    rr <- scale_rows(mat$rna[genes_plot, , drop = FALSE])
+    tt <- scale_rows(mat$te[genes_plot, , drop = FALSE])
+    title <- paste0("Cluster", cl, if (rep_use == "combined") "" else paste0(" ", rep_use))
+    ht <- make_type_heatmap(rr, tt, title)
+    stem <- paste0("Cluster", cl, "_totalRNA_TE_byType")
+    pdf(file.path(rep_dir, paste0(stem, ".pdf")), width = 8, height = 10)
+    draw(ht, heatmap_legend_side = "right")
+    dev.off()
+    png(file.path(rep_dir, paste0(stem, ".png")), width = 1600, height = 2000, res = 200)
+    draw(ht, heatmap_legend_side = "right")
+    dev.off()
+
+    write.csv(data.frame(Gene = genes_plot,
+                         setNames(as.data.frame(rr), paste0("RNA_", colnames(rr))),
+                         setNames(as.data.frame(tt), paste0("TE_", colnames(tt)))),
+              file.path(rep_dir, paste0("Cluster", cl, "_byType_heatmap_matrix.csv")), row.names = FALSE)
+    write.csv(mat$rna[genes_cl, , drop = FALSE], file.path(rep_dir, paste0("Cluster", cl, "_RNA_means_byType.csv")))
+    write.csv(mat$te[genes_cl, , drop = FALSE], file.path(rep_dir, paste0("Cluster", cl, "_TE_ratio_of_sums_byType.csv")))
+  }
+}
+
+perform_go_analysis <- function(genes, ont, universe = NULL) {
+  if (is.null(universe)) {
+    enrichGO(
+      gene          = genes,
+      OrgDb         = org.Mm.eg.db,
+      keyType       = "SYMBOL",
+      ont           = ont,
+      pAdjustMethod = "BH",
+      pvalueCutoff  = 0.05
+    )
+  } else {
+    enrichGO(
+      gene          = genes,
+      OrgDb         = org.Mm.eg.db,
+      keyType       = "SYMBOL",
+      ont           = ont,
+      pAdjustMethod = "BH",
+      pvalueCutoff  = 0.05,
+      universe      = universe
+    )
+  }
 }
 
 process_go_data <- function(go_data, category) {
   if (is.null(go_data)) return(NULL)
   go_df_raw <- as.data.frame(go_data)
   if (nrow(go_df_raw) == 0) return(NULL)
-  
+
   go_df <- go_df_raw %>%
     tidyr::separate(GeneRatio,
                     into = c("GeneInTerm", "GeneInBackground"),
@@ -368,29 +461,29 @@ create_combined_plot <- function(go_bp, go_mf, go_cc, title) {
   go_bp_clean <- process_go_data(go_bp, "Biological Process")
   go_mf_clean <- process_go_data(go_mf, "Molecular Function")
   go_cc_clean <- process_go_data(go_cc, "Cellular Component")
-  
+
   go_combined <- bind_rows(go_bp_clean, go_mf_clean, go_cc_clean) %>% na.omit()
   if (nrow(go_combined) == 0) return(NULL)
-  
+
   category_order <- c("Biological Process", "Molecular Function", "Cellular Component")
   go_combined$Category <- factor(go_combined$Category, levels = category_order)
-  
+
   go_sorted <- bind_rows(lapply(category_order, function(cat) {
     go_combined %>%
       filter(Category == cat) %>%
       arrange(desc(pval_log))
   }))
-  
+
   go_sorted$Description <- factor(go_sorted$Description, levels = rev(go_sorted$Description))
   scale_factor <- max(go_sorted$pval_log) / max(go_sorted$GeneRatio)
-  
+
   category_colors_bar    <- c("Biological Process" = "#9FD4EC",
                               "Molecular Function" = "#FFDFAD",
                               "Cellular Component" = "#D0BCDF")
   category_colors_points <- c("Biological Process" = "#0F89CA",
                               "Molecular Function" = "#FCA828",
                               "Cellular Component" = "#74509C")
-  
+
   p <- ggplot(go_sorted, aes(y = Description)) +
     geom_bar(aes(x = pval_log, fill = Category),
              stat = "identity", alpha = 0.6) +
@@ -407,141 +500,62 @@ create_combined_plot <- function(go_bp, go_mf, go_cc, title) {
     labs(y = "", title = title) +
     theme_minimal() +
     theme(
-      panel.border    = element_rect(colour = "black", fill = NA),
-      axis.text       = element_text(color = "black", size = 12),
-      axis.title      = element_text(size = 12),
+      panel.border   = element_rect(colour = "black", fill = NA),
+      axis.text      = element_text(color = "black", size = 12),
+      axis.title     = element_text(size = 12),
       legend.position = "right",
-      legend.text     = element_text(size = 12),
-      legend.title    = element_text(size = 12)
+      legend.text    = element_text(size = 12),
+      legend.title   = element_text(size = 12)
     )
   p
 }
 
-go_dir <- file.path(out_dir, paste0("GO_k", k_clust))
-dir.create(go_dir, showWarnings = FALSE, recursive = TRUE)
-
-clusters_vec <- cluster_df$cluster
-names(clusters_vec) <- cluster_df$gene
-
-for (cl in sort(unique(clusters_vec))) {
-  
-  gene_list <- names(clusters_vec)[clusters_vec == cl]
-  
-  if (length(gene_list) < 5) {
-    cat("Cluster", cl, "genes <5, skip GO\n")
-    next
-  }
-  
-  cat(">>> Cluster", cl, " GO\n")
-  
-  go_bp <- perform_go_analysis(gene_list, "BP")
-  go_mf <- perform_go_analysis(gene_list, "MF")
-  go_cc <- perform_go_analysis(gene_list, "CC")
-  
-  go_bp_clean <- process_go_data(go_bp, "Biological Process")
-  go_mf_clean <- process_go_data(go_mf, "Molecular Function")
-  go_cc_clean <- process_go_data(go_cc, "Cellular Component")
-  
-  go_top <- bind_rows(go_bp_clean, go_mf_clean, go_cc_clean)
-  
-  p_go <- create_combined_plot(
-    go_bp, go_mf, go_cc,
-    title = paste0("GO - Cluster ", cl)
-  )
-  
-  if (!is.null(p_go)) {
-    ggsave(
-      filename = file.path(go_dir,
-                           paste0("GO_k", k_clust, "_Cluster", cl, ".pdf")),
-      plot     = p_go,
-      width    = 12,
-      height   = 6
-    )
+go_results <- list()
+for (ont in c("BP", "MF", "CC")) {
+  for (cl in seq_len(k_clust)) {
+    genes_cl <- gene_order[gene_clusters[gene_order] == cl]
+    for (bg in c("noBG", "withBG")) {
+      go_dir <- file.path(out_dir, paste0("GO_", bg, "_k3"))
+      dir.create(go_dir, showWarnings = FALSE)
+      key <- paste(cl, bg, ont, sep = "/")
+      if (length(genes_cl) < 5) {
+        go_results[[key]] <- data.frame()
+        writeLines("Fewer than 5 genes: skipped under V05 rule.",
+                   file.path(go_dir, paste0("Cluster", cl, "_", ont, "_SKIPPED.txt")))
+        next
+      }
+      go <- perform_go_analysis(genes_cl, ont,
+                                universe = if (bg == "noBG") NULL else rownames(totalRNA_z))
+      all_tested <- if (is.null(go)) data.frame() else go@result
+      significant <- if (is.null(go)) data.frame() else as.data.frame(go)
+      write.csv(all_tested, file.path(go_dir, paste0("Cluster", cl, "_", ont, "_ALL_tested.csv")), row.names = FALSE)
+      write.csv(significant, file.path(go_dir, paste0("Cluster", cl, "_", ont, "_significant.csv")), row.names = FALSE)
+      saveRDS(go, file.path(go_dir, paste0("Cluster", cl, "_", ont, "_enrichGO.rds")))
+      go_results[[key]] <- significant
+    }
   }
 }
-
-genes_cluster2 <- cluster_df$gene[cluster_df$cluster == 2]
-genes_cluster2 <- gene_order[gene_order %in% genes_cluster2]
-
-type_vec_mlg <- as.character(meta[cells_mlg, "type"])
-
-type_levels_pref <- c("4mWT","8mWT","14mWT","4mAD","8mAD","14mAD")
-type_levels_use  <- type_levels_pref[type_levels_pref %in% unique(type_vec_mlg)]
-
-totalRNA_norm_byType <- matrix(
-  NA_real_,
-  nrow = length(genes_cluster2),
-  ncol = length(type_levels_use),
-  dimnames = list(genes_cluster2, type_levels_use)
-)
-totalRNA_sum_byType <- totalRNA_norm_byType
-rbRNA_sum_byType    <- totalRNA_norm_byType
-
-for (tp in type_levels_use) {
-  cells_tp <- cells_mlg[type_vec_mlg == tp]
-  if (length(cells_tp) == 0) next
-  
-  totalRNA_norm_byType[, tp] <- Matrix::rowMeans(
-    totalRNA_norm_mlg[genes_cluster2, cells_tp, drop = FALSE]
-  )
-  totalRNA_sum_byType[, tp]  <- Matrix::rowSums(
-    totalRNA_counts_mlg[genes_cluster2, cells_tp, drop = FALSE]
-  )
-  rbRNA_sum_byType[, tp]     <- Matrix::rowSums(
-    rbRNA_counts_mlg[genes_cluster2, cells_tp, drop = FALSE]
-  )
+for (cl in seq_len(k_clust)) {
+  for (bg in c("noBG", "withBG")) {
+    gb <- go_results[[paste(cl, bg, "BP", sep = "/")]]
+    gm <- go_results[[paste(cl, bg, "MF", sep = "/")]]
+    gcc <- go_results[[paste(cl, bg, "CC", sep = "/")]]
+    go_dir <- file.path(out_dir, paste0("GO_", bg, "_k3"))
+    top <- bind_rows(process_go_data(gb, "BP"), process_go_data(gm, "MF"), process_go_data(gcc, "CC"))
+    write.csv(top, file.path(go_dir, paste0("Cluster", cl, "_TopTerms.csv")), row.names = FALSE)
+    p <- create_combined_plot(gb, gm, gcc, paste0("GO (", bg, ") - k=3, Cluster ", cl))
+    fn <- file.path(go_dir, paste0("GO_", bg, "_k3_Cluster", cl, ".pdf"))
+    if (!is.null(p)) {
+      ggsave(fn, p, width = 12, height = 6)
+    } else {
+      pdf(fn, width = 10, height = 4)
+      plot.new()
+      text(0.5, 0.6, paste0("K3 Cluster ", cl))
+      text(0.5, 0.4, "No significant GO terms under the V05 rules.")
+      dev.off()
+    }
+  }
 }
-
-TE_byType <- rbRNA_sum_byType / totalRNA_sum_byType
-TE_byType[!is.finite(TE_byType)] <- NA_real_
-
-valid_genes_c2 <- (rowSums(is.na(totalRNA_norm_byType)) == 0) &
-  (rowSums(is.na(TE_byType))            == 0)
-
-totalRNA_norm_byType_c2 <- totalRNA_norm_byType[valid_genes_c2, , drop = FALSE]
-TE_byType_c2            <- TE_byType[valid_genes_c2,            , drop = FALSE]
-
-totalRNA_z_type_c2 <- scale_rows(totalRNA_norm_byType_c2)
-TE_z_type_c2       <- scale_rows(TE_byType_c2)
-
-ht_total_c2_type <- Heatmap(
-  matrix           = totalRNA_z_type_c2,
-  name             = "totalRNA_Z",
-  col              = col_fun_total,
-  show_row_names   = TRUE,                
-  row_names_side   = "left",                 
-  row_names_gp     = grid::gpar(fontsize = 6), 
-  cluster_rows     = FALSE,
-  cluster_columns  = FALSE,
-  column_names_rot = 45,
-  column_title     = "Cluster2 genes\n(MLG1/2/3, totalRNA by type, Z)",
-  column_title_side = "top",
-  row_gap          = unit(1.5, "mm"),
-  column_gap       = unit(4, "mm"),
-  border           = TRUE
-)
-
-ht_te_c2_type <- Heatmap(
-  matrix           = TE_z_type_c2,
-  name             = "TE_Z",
-  col              = col_fun_te,
-  show_row_names   = FALSE,
-  cluster_rows     = FALSE,
-  cluster_columns  = FALSE,
-  column_names_rot = 45,
-  column_title     = "Cluster2 genes\n(MLG1/2/3, TE by type, Z)",
-  column_title_side = "top",
-  row_gap          = unit(1.5, "mm"),
-  column_gap       = unit(4, "mm"),
-  border           = TRUE
-)
-
-ht_list_c2_type <- ht_total_c2_type + ht_te_c2_type
-
-out_ht_c2_type_pdf <- file.path(
-  out_dir,
-  paste0("MLG_Cluster2_genes_totalRNA_TE_byType_ComplexHeatmap.pdf")
-)
-pdf(out_ht_c2_type_pdf, width = 7, height = 10)
-draw(ht_list_c2_type, heatmap_legend_side = "right")
-dev.off()
+capture.output(sessionInfo(), file = file.path(out_dir, "sessionInfo.txt"))
+writeLines("DONE: pooled V05 DEG, K3 heatmap/GO and fixed-module by-replicate type heatmaps.",
+           file.path(out_dir, "completed.txt"))
