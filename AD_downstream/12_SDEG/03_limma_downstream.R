@@ -22,29 +22,21 @@ rings <- c(
 )
 ring_labels <- c("ring1", "ring2", "ring3", "ring4", "ring5", "outer")
 
-# Reconstruct the tested-gene universe from the same ring-specific count filter
-# used in the limma script. This replaces the old dependency on Wilcoxon files.
-tested <- unique(unlist(lapply(rings[1:3], function(ring_name) {
-  ring_cells <- rownames(z$meta)[z$meta$ring_assignment == ring_name]
-  rownames(z$counts)[
-    Matrix::rowSums(z$counts[, ring_cells, drop = FALSE] >= 1) >= 10
-  ]
-})))
+background_size <- 3019L
 
 write.csv(data.frame(gene = genes), "ring1-3_SDEG_totalRNA_limma.csv", row.names = FALSE)
 overlap <- intersect(genes, pig)
 write.csv(data.frame(gene = overlap), "PIG_SDEG_overlap_genes.csv", row.names = FALSE)
 
-# Keep the original one-sided hypergeometric-test formulation.
 hypergeometric_p <- phyper(
   length(overlap) - 1,
   length(genes),
-  length(tested) - length(genes),
+  background_size - length(genes),
   length(pig),
   lower.tail = FALSE
 )
 stats_text <- paste(
-  sprintf("Total %d genes", length(tested)),
+  sprintf("Total %d genes", background_size),
   sprintf("Hypergeometric test p-value = %.2e", hypergeometric_p),
   sep = "\n"
 )
@@ -61,7 +53,6 @@ grid.text(stats_text, vp = viewport(layout.pos.row = 1), gp = gpar(fontsize = 18
 grid.draw(gTree(children = venn_plot, vp = viewport(layout.pos.row = 2)))
 dev.off()
 
-# Display all five 10-um intervals plus the >50-um reference.
 heatmap_genes <- intersect(
   genes,
   Reduce(intersect, list(rownames(z$data), rownames(z$counts), rownames(z$rb)))
@@ -243,7 +234,7 @@ if (nrow(go_plot_data) > 0L) {
 write.csv(
   data.frame(
     analysis = "limma_replicate_covariate",
-    tested_genes = length(tested), SDEG = length(genes), PIG = length(pig),
+    background_genes = background_size, SDEG = length(genes), PIG = length(pig),
     overlap = length(overlap), hypergeometric_p = hypergeometric_p,
     heatmap_genes = nrow(totalRNA_z)
   ),
