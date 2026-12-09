@@ -130,4 +130,4 @@ This file contains detailed information for each decoded spot, including:
 
 The complete STATES sequencing dataset will be made publicly available on Zenodo upon publication.  
 
-👉 https://doi.org/10.5281/zenodo.15682594
+👉 https://doi.org/10.5281/zenodo.24919708
